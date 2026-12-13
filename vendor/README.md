@@ -27,9 +27,12 @@ bidding, archived exam links and historical files are retained. The calendar nee
 explicit maintenance; the other supplementary data does not update in this job.
 The Tools README documents missing generators, the standalone bidding scraper's
 request load and the Moodle login requirement. Missing new-year calendar dates or
-saved indexed catalogs block publication instead of fetching an Arazim fallback. Scraping stops by 04:00 UTC (06:00/07:00 Israel),
-including delayed or manually requested refreshes. Publication occurs only after the complete refresh and build
-succeed. See the fork's README, workflow history, and `snapshot.json` for the
+saved indexed catalogs block publication instead of fetching an Arazim fallback.
+Scheduled refreshes run whenever GitHub starts the job, even after a delay.
+Manual runs can refresh at any hour with `refresh_sources=true`. By default,
+they republish the saved snapshot. The job has a 330-minute timeout and publishes
+only after the requested steps and validation succeed.
+See the fork's README, workflow history, and `snapshot.json` for the
 last successful refresh and source provenance.
 
 Dib It reads JSON through `/data/` on its own origin. Its Vercel routing rule
