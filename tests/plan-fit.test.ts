@@ -46,6 +46,11 @@ describe("lesson fit", () => {
     expect(lessonFit(course("untimed"), autumn).status).toBe("unknown")
     expect(lessonFit(course("missing"), autumn)).toEqual({ status: "unknown", reason: "hours" })
   })
+  test("unknown times are told apart by whether the group was already chosen", () => {
+    const reason = (groups: string[]) => lessonFit(course("untimed", groups), autumn)
+    expect([[], ["01"], ["02"], ["01", "02"]].map(reason)).toEqual(
+      (["hours", "hours", "selected", "selected"] as const).map(value => ({ status: "unknown", reason: value })))
+  })
   test("a course never clashes with its own copy in the schedule", () => {
     expect(lessonFit(course("busy", ["01"]), autumn).status).toBe("fits")
   })

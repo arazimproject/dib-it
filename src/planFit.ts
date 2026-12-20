@@ -42,8 +42,11 @@ interface GroupOption {
 
 export type LessonFit =
   | { status: "fits" }
-  /** hours: some meeting times are not known. types: only a lesson type that may not be required is blocked. */
-  | { status: "unknown"; reason: "hours" | "types" }
+  /**
+   * hours: a group still to be chosen has unknown times. selected: only groups already chosen do.
+   * types: only a lesson type that may not be required is blocked.
+   */
+  | { status: "unknown"; reason: "hours" | "selected" | "types" }
   /** selected: the groups already chosen are what clashes, not only groups that are still open. */
   | { status: "clash"; selected: boolean; types: string[]; clashes: LessonSlot[] }
 
@@ -147,7 +150,10 @@ export const lessonFit = (candidate: PlanCandidate, current: PlanSemester, other
   const free = onlyFree(choices)
 
   if (findCombination(free.map(choice => choice.filter(option => option.complete)))) return { status: "fits" }
-  if (findCombination(free)) return { status: "unknown", reason: "hours" }
+  if (findCombination(free)) {
+    const openComplete = free.map(choice => choice.filter(option => option.complete || chosen.includes(option)))
+    return { status: "unknown", reason: findCombination(openComplete) ? "selected" : "hours" }
+  }
   if (possiblyRequired(types, openTypes).some(open => findCombination(onlyFree(choicesFor(open))))) {
     return { status: "unknown", reason: "types" }
   }

@@ -10,11 +10,12 @@ const catalog = spring => ({
   "10000003": { name: "קורס פנוי", exams: [final("א", "05/02/2027")], groups: [lesson("01", "שיעור", "ד", "10:00-12:00")] },
   "10000006": { name: "קורס עם הרצאה פנויה", exams: [final("א", "20/02/2027")], groups: [lesson("01", "שיעור", "ו", "08:00-10:00"), lesson("02", "תרגיל", "ג", "12:00-14:00")] },
   "10000008": { name: "קורס עם הדרכה", exams: [], groups: [lesson("01", "שיעור", "ו", "10:00-12:00"), lesson("02", "הדרכה אישית", "ג", "12:00-14:00")] },
+  "10000009": { name: "קורס עם תרגיל ללא שעות", exams: [], groups: [lesson("01", "שיעור", "ו", "12:00-14:00"), lesson("02", "תרגיל", "", "")] },
   "10000007": { name: "קורס בלי שעות", exams: [], groups: [lesson("01", "שיעור", "", "")] },
   "10000004": { name: "קורס לאורך השנה", exams: [], groups: [lesson("01", "שיעור", spring ? "ה" : "ב", "10:00-12:00")] },
   ...spring ? { "10000005": { name: "קורס אביב", exams: [], groups: [lesson("01", "שיעור", "ה", "11:00-13:00")] } } : {},
 })
-const ids = ["10000001", "10000002", "10000003", "10000004", "10000005", "10000006", "10000007", "10000008"]
+const ids = ["10000001", "10000002", "10000003", "10000004", "10000005", "10000006", "10000007", "10000008", "10000009"]
 const annual = { version: 1, years: { "2027": {
   source: "https://www.ims.tau.ac.il/Tal/KR/Search_P.aspx", filter: "ckSem=0", verifiedAt: "2026-12-01",
   groups: { "10000004": ["01"] }, exams: { "10000004": { verifiedAt: "2026-12-01T00:00:00Z", groups: { "01": [] } } },
@@ -126,7 +127,7 @@ try {
   }
 
   // A saved group that left the catalog, an open type that is blocked, and scheduled groups without hours.
-  const partial = await open(1280, { "2027a": [taken, { id: "10000002", groups: ["99"] }, { id: "10000006", groups: ["01"] }, { id: "10000007", groups: ["01"] }, { id: "10000008", groups: ["01"] }] })
+  const partial = await open(1280, { "2027a": [taken, { id: "10000002", groups: ["99"] }, { id: "10000006", groups: ["01"] }, { id: "10000007", groups: ["01"] }, { id: "10000008", groups: ["01"] }, { id: "10000009", groups: ["01"] }] })
   await partial.load()
   await partial.row("10000002").getByText("לא נבחרה קבוצה", { exact: true }).waitFor()
   const stale = await partial.row("10000002").innerText()
@@ -136,6 +137,8 @@ try {
   assert.match(openType, /לא משתלב במערכת/)
   assert.doesNotMatch(openType, /התנגשות במערכת/, "only the unselected exercise group is blocked")
   await partial.row("10000008").getByText("לא ניתן לבדוק התאמה לשעות", { exact: true }).waitFor()
+  await partial.row("10000009").getByText("לא ניתן לבדוק התאמה לשעות", { exact: true }).waitFor()
+  assert.doesNotMatch(await partial.row("10000007").innerText(), /לא ניתן לבדוק/, "the notice already names it")
   assert.match(await partial.page.getByRole("alert").filter({ hasText: "בדיקת החפיפות חלקית" }).innerText(), /\(קורס בלי שעות\)/)
   assert.deepEqual(partial.errors, [])
   await partial.page.close()

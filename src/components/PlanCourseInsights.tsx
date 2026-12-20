@@ -68,7 +68,8 @@ const PlanCourseInsights = ({
 
   const partlyAnnual = annualGroups.length > 0 && !!info && [...info.groups.keys()].some(group => !annualGroups.includes(group))
   const alternative = info ? undefined : alternativeSemester(offeredSemesters, semester)
-  const unknownFit = fit?.status === "unknown" && hasSchedule && (fit.reason === "types" || !(included && hasGroups)) ? fit.reason : undefined
+  // Unknown times of groups already chosen are named once, in the notice above the list.
+  const unknownFit = fit?.status === "unknown" && hasSchedule && fit.reason !== "selected" ? fit.reason : undefined
 
   const clashDetails = fit?.status !== "clash" ? [] : fit.clashes.length
     ? [`${fit.types.join(", ")} — חופף ל:`, ...unique(fit.clashes.map(formatSlot))]
