@@ -28,11 +28,12 @@ const formatSitting = ({ moed, type }: CourseExam) =>
   [moed && (moed === "מ" ? "מועד מיוחד" : `מועד ${moed}'`), type !== "בחינה סופית" && type].filter(Boolean).join(", ") || "בחינה"
 
 const clashLabels: Record<ExamImpact, string> = {
-  3: "מועדי א' באותו יום",
-  2: "מועד א' ומועד ב' באותו יום",
-  1: "מועדי ב' באותו יום",
-  0: "מועד מיוחד באותו יום",
+  3: "מועדי א'",
+  2: "מועד א' ומועד ב'",
+  1: "מועדי ב'",
+  0: "מועד מיוחד",
 }
+const sameDate = ({ own, exam }: ExamPair) => own.key === exam.key
 const gapLabels: Record<ExamImpact, string> = {
   3: "בין מועדי א'", 2: "בין מועד א' למועד ב'", 1: "בין מועדי ב'", 0: "ממועד מיוחד",
 }
@@ -67,7 +68,7 @@ const PlanCourseInsights = ({
 
   const partlyAnnual = annualGroups.length > 0 && !!info && [...info.groups.keys()].some(group => !annualGroups.includes(group))
   const alternative = info ? undefined : alternativeSemester(offeredSemesters, semester)
-  const showUnknownFit = hasSchedule && !(included && hasGroups)
+  const unknownFit = fit?.status === "unknown" && hasSchedule && (fit.reason === "types" || !(included && hasGroups)) ? fit.reason : undefined
 
   const clashDetails = fit?.status !== "clash" ? [] : fit.clashes.length
     ? [`${fit.types.join(", ")} — חופף ל:`, ...unique(fit.clashes.map(formatSlot))]
@@ -75,8 +76,11 @@ const PlanCourseInsights = ({
   const formatGap = (days: number) => days === 1 ? "יום אחד" : `${days} ימים`
   const clash = exams?.clashes[0]
   const gap = exams?.gaps[0]
-  const clashExams = unique((exams?.clashes ?? []).map(({ own, exam, name }) =>
-    `${formatDate(own.date)}: ${formatSitting(own)} של קורס זה, ${formatSitting(exam)} של ${name}`))
+  const clashExams = unique((exams?.clashes ?? []).map(pair => {
+    const { own, exam, name } = pair
+    return sameDate(pair) ? `${formatDate(own.date)}: ${formatSitting(own)} של קורס זה, ${formatSitting(exam)} של ${name}`
+      : `${formatSitting(own)} של קורס זה (${formatDate(own.date)}), ${formatSitting(exam)} של ${name} (${formatDate(exam.date)})`
+  }))
   const gapExams = (exams?.gaps ?? []).filter(({ days }) => days > 0).map(({ own, exam, name, days }) =>
     `${formatSitting(own)} (${formatDate(own.date)}) — ${formatGap(days)} מ${name}, ${formatSitting(exam)} (${formatDate(exam.date)})`)
 
@@ -84,20 +88,21 @@ const PlanCourseInsights = ({
     <>
       {clashDetails.length > 0 && (
         <InsightBadge color="red.9" icon="calendar-xmark" details={clashDetails}>
-          {included && hasGroups ? "התנגשות במערכת" : "לא משתלב במערכת"}
+          {fit?.status === "clash" && fit.selected ? "התנגשות במערכת" : "לא משתלב במערכת"}
         </InsightBadge>
       )}
 
-      {showUnknownFit && fit?.status === "unknown" && (
+      {unknownFit && (
         <InsightBadge variant="default" icon="circle-question"
-          details={["לחלק מהקבוצות אין שעות מלאות או מאומתות, ולכן לא ניתן לשלול חפיפה."]}>
+          details={[unknownFit === "hours" ? "לחלק מהקבוצות אין שעות מלאות או מאומתות, ולכן לא ניתן לשלול חפיפה."
+            : "חלק מסוגי הקבוצות בקורס חופפים, אך ייתכן שלא כולם נדרשים. כדאי לבדוק את דרישות הקורס."]}>
           לא ניתן לבדוק התאמה לשעות
         </InsightBadge>
       )}
 
       {clash && (
         <InsightBadge {...clashStyle(clash.impact)} icon="file-circle-exclamation" details={clashExams}>
-          {clashLabels[clash.impact]}
+          {clashLabels[clash.impact]} {sameDate(clash) ? "באותו יום" : "בימים חופפים"}
         </InsightBadge>
       )}
 

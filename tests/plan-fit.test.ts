@@ -32,7 +32,7 @@ describe("lesson fit", () => {
     expect(lessonFit(course("free"), autumn)).toEqual({ status: "fits" })
   })
   test("one blocked lesson type makes the whole course clash and names the cause", () => {
-    expect(lessonFit(course("blocked"), autumn)).toEqual({ status: "clash", types: ["שיעור"],
+    expect(lessonFit(course("blocked"), autumn)).toEqual({ status: "clash", selected: false, types: ["שיעור"],
       clashes: [{ courseId: "busy", semester: "2027a", day: "ג", start: 720, end: 840 }] })
   })
   test("another group of the same type resolves the clash, unless the blocked one was chosen", () => {
@@ -40,11 +40,11 @@ describe("lesson fit", () => {
     expect(lessonFit(course("second", ["01"]), autumn).status).toBe("clash")
   })
   test("free groups that only overlap each other still clash", () => {
-    expect(lessonFit(course("self"), autumn)).toEqual({ status: "clash", types: ["שיעור", "תרגיל"], clashes: [] })
+    expect(lessonFit(course("self"), autumn)).toEqual({ status: "clash", selected: false, types: ["שיעור", "תרגיל"], clashes: [] })
   })
   test("unpublished times are never reported as fitting", () => {
     expect(lessonFit(course("untimed"), autumn).status).toBe("unknown")
-    expect(lessonFit(course("missing"), autumn)).toEqual({ status: "unknown" })
+    expect(lessonFit(course("missing"), autumn)).toEqual({ status: "unknown", reason: "hours" })
   })
   test("a course never clashes with its own copy in the schedule", () => {
     expect(lessonFit(course("busy", ["01"]), autumn).status).toBe("fits")
@@ -53,7 +53,7 @@ describe("lesson fit", () => {
     expect(lessonFit(course("blocked"), planSemester("2027a", catalog("2027a"), [{ id: "busy" }])).status).toBe("fits")
   })
   test("annual groups must fit in both semesters", () => {
-    expect(lessonFit(course("annual", [], ["01"]), autumn, spring)).toEqual({ status: "clash", types: ["שיעור"],
+    expect(lessonFit(course("annual", [], ["01"]), autumn, spring)).toEqual({ status: "clash", selected: false, types: ["שיעור"],
       clashes: [{ courseId: "springOnly", semester: "2027b", day: "ה", start: 660, end: 780 }] })
     expect(lessonFit(course("annual", [], ["01"]), autumn).status).toBe("unknown")
     expect(lessonFit(course("annual"), autumn, spring).status).toBe("fits")
@@ -62,6 +62,29 @@ describe("lesson fit", () => {
     const conflicting = importSemesterCourses("2027a", { x: { name: "סותר", groups: [
       group("01", "שיעור", ["א", "08:00-10:00"]), group("01", "שיעור", ["ב", "08:00-10:00"])] } })
     expect(lessonFit(course("x"), planSemester("2027a", conflicting, [])).status).toBe("unknown")
+    expect(planSemester("2027a", conflicting, [{ id: "x", groups: ["01"] }]).unverified).toEqual(["x"])
+    expect(autumn.unverified).toEqual([])
+  })
+  test("a clash says whether the groups already chosen cause it", () => {
+    const selected = (groups: string[]) => lessonFit(course("blocked", groups), autumn)
+    expect(selected(["02"])).toMatchObject({ status: "clash", selected: false, types: ["שיעור"] })
+    expect(selected(["01"])).toMatchObject({ status: "clash", selected: true })
+  })
+  test("a type that may not be required cannot prove a clash", () => {
+    const at = (time: string) => ["ג", time] as [string, string]
+    const mixed = importSemesterCourses("2027a", {
+      busy: { name: "תפוס", groups: [group("01", "שיעור", at("12:00-14:00"))] },
+      sameHour: { name: "א", groups: [group("01", "שיעור", at("08:00-10:00")), group("02", "סמינר", at("08:00-10:00"))] },
+      seminarBlocked: { name: "ב", groups: [group("01", "שיעור", at("08:00-10:00")), group("02", "סמינר", at("12:00-14:00"))] },
+      guidanceBlocked: { name: "ג", groups: [group("01", "שיעור", at("08:00-10:00")), group("02", "הדרכה אישית", at("12:00-14:00"))] },
+      bothBlocked: { name: "ד", groups: [group("01", "שיעור", at("12:00-14:00")), group("02", "סמינר", at("13:00-15:00"))] },
+      onlyGuidance: { name: "ה", groups: [group("01", "הדרכה אישית", at("12:00-14:00"))] },
+    })
+    const plan = planSemester("2027a", mixed, [{ id: "busy", groups: ["01"] }])
+    expect(["sameHour", "seminarBlocked", "guidanceBlocked"].map(id => lessonFit(course(id), plan)))
+      .toEqual(Array(3).fill({ status: "unknown", reason: "types" }))
+    expect(["bothBlocked", "onlyGuidance"].map(id => lessonFit(course(id), plan).status)).toEqual(["clash", "clash"])
+    expect(lessonFit(course("seminarBlocked", ["02"]), plan)).toMatchObject({ status: "clash", selected: true })
   })
 })
 
@@ -95,6 +118,18 @@ describe("exam comparison", () => {
     expect(["bothFirst", "firstSecond", "near", "bothSecond", "special", "clear", "none"]
       .map(id => ({ id, key: examSortKey(compare(id)) })).sort((a, b) => compareKeys(a.key, b.key)).map(({ id }) => id))
       .toEqual(["none", "clear", "special", "near", "bothSecond", "firstSecond", "bothFirst"])
+  })
+  test("a home exam counts until its submission date", () => {
+    const home = (id: string, start: string, due: string) => ({ [id]: { name: id, groups: lesson,
+      exams: [{ moed: "א", date: start, type: `בחינת בית (הגשה: ${due})` }] } })
+    const homes = importSemesterCourses("2027a", {
+      taken: { name: "נלקח", exams: [exam("א", "19/07/2027")], groups: lesson },
+      ...home("around", "18/07/2027", "20/07/2027 09:00"), ...home("before", "14/07/2027", "16/07/2027 "),
+      ...home("after", "21/07/2027", "23/07/2027 09:00"), ...home("wrongYear", "18/07/2027", "20/07/2026 09:00"),
+    })
+    const plan = planSemester("2027a", homes, [{ id: "taken", groups: ["01"] }])
+    expect(["around", "before", "after", "wrongYear"].map(id => compareExams(course(id), plan))
+      .map(({ clashes, gaps }) => [clashes.length, gaps[0]!.days])).toEqual([[1, 0], [0, 3], [0, 2], [0, 1]])
   })
   test("annual courses include the other semester's exams", () => {
     const { clashes, sittings } = compareExams(course("annual", [], ["01"]), autumn, spring)

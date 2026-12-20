@@ -1,3 +1,4 @@
+import { Fragment } from "react"
 import { dataUrls } from "../dataUrls"
 import { allTimeCoursesSchema, booleanSchema, generalInfoSchema, semesterPlansSchema } from "../schemas"
 import { courseExamSources } from "../exams"
@@ -66,9 +67,16 @@ const StudyPlan = () => {
 
   const current = planSemester(semester, courseInfo, currentCourses)
   const otherPlan = otherCatalog.ready ? planSemester(other, otherCatalog.courses, dibIt.courses?.[other] ?? []) : undefined
+  // The other semester matters only to annual courses.
+  const hasAnnual = Object.values(selectedPlan).some(category =>
+    Object.keys(category?.courses ?? {}).some(id => annualGroupIds(dibIt, semester, id).length > 0))
+  const courseName = (id: string) => courseInfo[id]?.name ?? otherCatalog.courses[id]?.name ?? id
+  const unverified = [...new Set([...current.unverified, ...hasAnnual && otherPlan ? otherPlan.unverified : []])]
   const planCandidate = (courseId: string) => ({
     id: courseId,
-    selected: currentCourses.find(course => course.id === courseId)?.groups ?? [],
+    // A saved group can disappear from the catalog; the course then has no usable selection.
+    selected: (currentCourses.find(course => course.id === courseId)?.groups ?? [])
+      .filter(group => courseInfo[courseId]?.groups.has(group)),
     annual: annualGroupIds(dibIt, semester, courseId),
   })
 
@@ -119,6 +127,13 @@ const StudyPlan = () => {
       {(planLoad.failed || courseLoad.failed || semesterLoad.failed) && <Alert color="red" role="alert" mb="xs">
         לא ניתן לטעון את נתוני תוכניות הלימוד. הבחירות שלכם נשמרו.
         <Button variant="subtle" color="gray" onClick={() => { planLoad.retry(); courseLoad.retry(); semesterLoad.retry() }}>ניסיון נוסף</Button>
+      </Alert>}
+      {dataReady && hasAnnual && otherCatalog.failed && <Alert color="red" role="alert" mb="xs">
+        לא ניתן לטעון את נתוני סמסטר {formatSemester(other)}, ולכן קורסים שנתיים נבדקו רק מול הסמסטר הנבחר.
+        <Button variant="subtle" color="gray" onClick={otherCatalog.retry}>ניסיון נוסף</Button>
+      </Alert>}
+      {dataReady && Object.keys(selectedPlan).length > 0 && unverified.length > 0 && <Alert color="yellow" mb="xs">
+        בדיקת החפיפות חלקית: במערכת יש קבוצות בלי שעות מלאות או מאומתות ({unverified.map(courseName).join(", ")}).
       </Alert>}
       {(loadingAllTimeCourseInfo || loadingSemesters || loadingPlans) && (
         <p
@@ -237,6 +252,8 @@ const StudyPlan = () => {
               return <></>
             }
 
+            const courseIds = possiblySortAndFilter(Object.keys(categoryCourses.courses))
+
             return (
               <div
                 key={key}
@@ -254,9 +271,8 @@ const StudyPlan = () => {
                 }}
               >
                 <h2 style={{ marginBottom: 10 }}>{key}</h2>
-                {possiblySortAndFilter(
-                  Object.keys(categoryCourses.courses)
-                ).map((courseId: string) => {
+                {/* A moved row gets no pointer-leave event, so a new order remounts the rows to close open details. */}
+                <Fragment key={courseIds.join()}>{courseIds.map((courseId: string) => {
                   const info =
                     courseInfo[courseId] ?? allTimeCourseInfo[courseId]
                   const name = info?.name
@@ -267,6 +283,9 @@ const StudyPlan = () => {
                   )
                   const candidate = planCandidate(courseId)
                   const offered = courseInfo[courseId] !== undefined
+                  const fit = offered ? lessonFit(candidate, current, otherPlan) : undefined
+                  // Without the other semester, an annual course is unchecked rather than missing hours.
+                  const unchecked = fit?.status === "unknown" && candidate.annual.length > 0 && !otherPlan
                   const exams = offered ? compareExams(candidate, current, otherPlan) : undefined
                   const prerequisitesIssue = checkPrerequisites(
                     courseInfo[courseId]?.prerequisites,
@@ -381,14 +400,14 @@ const StudyPlan = () => {
                         offeredSemesters={allTimeCourseInfo[courseId]?.semesters}
                         included={included}
                         hasGroups={candidate.selected.length > 0}
-                        hasSchedule={current.slots.length > 0}
-                        courseName={id => courseInfo[id]?.name ?? otherCatalog.courses[id]?.name ?? id}
-                        fit={offered ? lessonFit(candidate, current, otherPlan) : undefined}
+                        hasSchedule={current.slots.length > 0 || (candidate.annual.length > 0 && !!otherPlan?.slots.length)}
+                        courseName={courseName}
+                        fit={unchecked ? undefined : fit}
                         exams={exams}
                       />
                     </div>
                   )
-                })}
+                })}</Fragment>
               </div>
             )
           }

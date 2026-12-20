@@ -1,5 +1,5 @@
 import { selectedGroups, type CatalogCourses, type CatalogGroup } from "./catalog"
-import { collectExams, type CourseExam } from "./exams"
+import { collectExams, parseDateString, type CourseExam } from "./exams"
 import type { DibItCourse } from "./models"
 import { MILLISECONDS_IN_DAY, parseTime } from "./utilities"
 
@@ -18,6 +18,8 @@ export interface PlanSemester {
   catalog: CatalogCourses
   courses: DibItCourse[]
   slots: LessonSlot[]
+  /** Courses with a selected group whose times are missing or contradictory, so `slots` lacks them. */
+  unverified: string[]
   scheduledExams: CourseExam[]
 }
 
@@ -39,8 +41,11 @@ interface GroupOption {
 }
 
 export type LessonFit =
-  | { status: "fits" | "unknown" }
-  | { status: "clash"; types: string[]; clashes: LessonSlot[] }
+  | { status: "fits" }
+  /** hours: some meeting times are not known. types: only a lesson type that may not be required is blocked. */
+  | { status: "unknown"; reason: "hours" | "types" }
+  /** selected: the groups already chosen are what clashes, not only groups that are still open. */
+  | { status: "clash"; selected: boolean; types: string[]; clashes: LessonSlot[] }
 
 /**
  * How much it matters that two sittings are close, by which sittings they are:
@@ -74,12 +79,16 @@ const overlap = (a: LessonSlot, b: LessonSlot) =>
 const anyOverlap = (a: readonly LessonSlot[], b: readonly LessonSlot[]) =>
   a.some(slot => b.some(other => overlap(slot, other)))
 
-export const planSemester = (semester: string, catalog: CatalogCourses, courses: DibItCourse[]): PlanSemester => ({
-  semester, catalog, courses,
-  slots: courses.flatMap(course => selectedGroups(course, catalog[course.id])
-    .flatMap(group => groupSlots(course.id, semester, group).slots)),
-  scheduledExams: collectExams(courses, catalog),
-})
+export const planSemester = (semester: string, catalog: CatalogCourses, courses: DibItCourse[]): PlanSemester => {
+  const selected = courses.flatMap(course => selectedGroups(course, catalog[course.id])
+    .map(group => ({ id: course.id, ...groupSlots(course.id, semester, group) })))
+  return {
+    semester, catalog, courses,
+    slots: selected.flatMap(({ slots }) => slots),
+    unverified: [...new Set(selected.filter(({ complete }) => !complete).map(({ id }) => id))],
+    scheduledExams: collectExams(courses, catalog),
+  }
+}
 
 /** Pick one option from every choice so that no two picks overlap. */
 const findCombination = (choices: GroupOption[][], chosen: GroupOption[] = []): GroupOption[] | undefined => {
@@ -88,6 +97,18 @@ const findCombination = (choices: GroupOption[][], chosen: GroupOption[] = []): 
   return next
     .filter(option => !chosen.some(other => anyOverlap(option.slots, other.slots)))
     .reduce<GroupOption[] | undefined>((found, option) => found ?? findCombination(rest, [...chosen, option]), undefined)
+}
+
+/**
+ * The source does not say which lesson types are required. Some courses list a seminar or personal
+ * guidance at the very hour of their lecture, so those types cannot prove that a course does not fit.
+ */
+const possiblyRequired = (types: string[], open: string[]): string[][] => {
+  if (types.length < 2) return []
+  const needed = open.filter(type => type !== "הדרכה אישית")
+  const alternatives = ["שיעור", "סמינר"]
+  return [needed, ...alternatives.every(type => types.includes(type))
+    ? alternatives.map(skipped => needed.filter(type => type !== skipped)) : []]
 }
 
 /**
@@ -110,26 +131,33 @@ export const lessonFit = (candidate: PlanCandidate, current: PlanSemester, other
       complete: here.complete && there.complete,
     }
   })
-  if (!options.length) return { status: "unknown" }
+  if (!options.length) return { status: "unknown", reason: "hours" }
 
   const chosen = options.filter(option => selected.includes(option.group))
-  const openTypes = [...new Set(options.map(option => option.type))]
+  const types = [...new Set(options.map(option => option.type))]
+  const openTypes = types
     .filter(type => !chosen.some(option => option.type === type))
-  const choices = [
+  const choicesFor = (open: string[]) => [
     ...chosen.map(option => [option]),
-    ...openTypes.map(type => options.filter(option => option.type === type)),
+    ...open.map(type => options.filter(option => option.type === type)),
   ]
+  const choices = choicesFor(openTypes)
   const busy = [...current.slots, ...other?.slots ?? []].filter(slot => slot.courseId !== id)
-  const free = choices.map(choice => choice.filter(option => !anyOverlap(option.slots, busy)))
+  const onlyFree = (from: GroupOption[][]) => from.map(choice => choice.filter(option => !anyOverlap(option.slots, busy)))
+  const free = onlyFree(choices)
 
   if (findCombination(free.map(choice => choice.filter(option => option.complete)))) return { status: "fits" }
-  if (findCombination(free)) return { status: "unknown" }
+  if (findCombination(free)) return { status: "unknown", reason: "hours" }
+  if (possiblyRequired(types, openTypes).some(open => findCombination(onlyFree(choicesFor(open))))) {
+    return { status: "unknown", reason: "types" }
+  }
 
   // With no blocked type, every type has a free group but those groups overlap one another.
   const blocked = choices.filter((_, index) => !free[index]!.length)
   const blockedSlots = blocked.flat().flatMap(option => option.slots)
   return {
     status: "clash",
+    selected: !findCombination(onlyFree(choicesFor([]))),
     types: [...new Set((blocked.length ? blocked : choices).flat().map(option => option.type))],
     clashes: busy.filter(slot => blockedSlots.some(own => overlap(own, slot))),
   }
@@ -155,6 +183,17 @@ const examImpact = (a: CourseExam, b: CourseExam): ExamImpact => {
   return !regular ? 0 : second === 0 ? 3 : second === 1 ? 2 : 1
 }
 
+/** A home exam lasts until its submission date, which the source writes only inside the exam type. */
+const examEnd = ({ date, type }: CourseExam) => {
+  const due = parseDateString(/הגשה: (\d{1,2}\/\d{1,2}\/\d{4})/.exec(type)?.[1])
+  return due && due > date ? due : date
+}
+
+/** Days from the end of the earlier exam to the start of the later one; 0 when they share a day. */
+const daysBetween = (a: CourseExam, b: CourseExam) => Math.max(0, Math.round(Math.max(
+  b.date.getTime() - examEnd(a).getTime(), a.date.getTime() - examEnd(b).getTime(),
+) / MILLISECONDS_IN_DAY))
+
 /**
  * One comparison behind every exam badge. Clashes are same-day pairs, most important first.
  * Gaps hold the closest pair of each importance; special sittings are left out because
@@ -167,7 +206,7 @@ export const compareExams = (candidate: PlanCandidate, current: PlanSemester, ot
     .map((exam): ExamPair => ({
       own, exam,
       name: semester.catalog[exam.course.id]?.name ?? exam.course.id,
-      days: Math.round(Math.abs(exam.date.getTime() - own.date.getTime()) / MILLISECONDS_IN_DAY),
+      days: daysBetween(own, exam),
       impact: examImpact(own, exam),
     })))
   return {
