@@ -1,6 +1,6 @@
 import { dataUrls } from "../dataUrls"
 import { allTimeCoursesSchema, booleanSchema, generalInfoSchema, semesterPlansSchema } from "../schemas"
-import { collectExams, courseExamSources } from "../exams"
+import { courseExamSources } from "../exams"
 import ExamDataNotice from "./ExamDataNotice"
 import {
   ActionIcon,
@@ -13,18 +13,20 @@ import {
   Text,
   Tooltip,
 } from "@mantine/core"
+import { annualGroupIds, otherSemester } from "../annualCourses"
 import { useCourseInfo } from "../CourseInfoContext"
 import hash from "../color-hash"
 import { useLocalStorage, useURLValue } from "../hooks"
 import { useDibIt } from "../models"
+import { compareExams, compareKeys, examSortKey, lessonFit, planSemester } from "../planFit"
 import { saveStudyPlan } from "../plans"
+import { useCatalog } from "../useCatalog"
+import PlanCourseInsights from "./PlanCourseInsights"
 import {
   checkPrerequisites,
   FIRST_SEMESTER,
   formatSemester,
-  getClosestValue,
   getPastAndPresentCourses,
-  MILLISECONDS_IN_DAY,
 } from "../utilities"
 
 const StudyPlan = () => {
@@ -56,45 +58,22 @@ const StudyPlan = () => {
     })))
 
   const semester = dibIt.semester
-  if (!semester) return null
+  const other = semester && otherSemester(semester)
+  const otherCatalog = useCatalog(other, dibIt.customCourses)
+  if (!semester || !other) return null
   const currentCourses = dibIt.courses?.[semester] ?? []
   const selectedPlan = plans[dibIt.school ?? ""]?.[dibIt.studyPlan ?? ""] ?? {}
 
-  const courseDates = collectExams(currentCourses, courseInfo).map(exam => exam.date.getTime()).sort((a, b) => a - b)
-  const availableExams = (courseId: string) => collectExams([{ id: courseId }], courseInfo, "catalog")
+  const current = planSemester(semester, courseInfo, currentCourses)
+  const otherPlan = otherCatalog.ready ? planSemester(other, otherCatalog.courses, dibIt.courses?.[other] ?? []) : undefined
+  const planCandidate = (courseId: string) => ({
+    id: courseId,
+    selected: currentCourses.find(course => course.id === courseId)?.groups ?? [],
+    annual: annualGroupIds(dibIt, semester, courseId),
+  })
 
-  const getDayDifference = (courseId: string) => {
-    if (courseDates.length === 0) return
-    const time = availableExams(courseId)[0]?.date.getTime()
-    if (time === undefined) return
-    const closest = getClosestValue(time, courseDates)
-    if (closest === undefined) return
-    const difference = Math.round(
-      Math.abs(closest - time) / MILLISECONDS_IN_DAY
-    )
-    return difference
-  }
-
-  const getSortingValue = (courseId: string) => {
-    if (currentCourses.some((course) => course.id === courseId)) {
-      return 99999999999
-    }
-
-    const date = availableExams(courseId)
-
-    if (date.length === 0) {
-      return -100000000000
-    }
-
-    if (courseDates.length === 0) {
-      return 0
-    }
-
-    const time = date[0]?.date.getTime()
-    if (time === undefined) return -100000000000
-    const difference = Math.abs((getClosestValue(time, courseDates) ?? time) - time)
-    return -difference
-  }
+  const getSortKey = (courseId: string) => currentCourses.some(course => course.id === courseId)
+    ? [Number.MAX_SAFE_INTEGER] : examSortKey(compareExams(planCandidate(courseId), current, otherPlan))
 
   const possiblySortAndFilter = (a: string[]) => {
     let result = [...a]
@@ -107,7 +86,9 @@ const StudyPlan = () => {
     if (sorted) {
       result = result
         .filter((x) => courseInfo[x] !== undefined)
-        .sort((x, y) => getSortingValue(x) - getSortingValue(y))
+        .map((id) => ({ id, key: getSortKey(id) }))
+        .sort((x, y) => compareKeys(x.key, y.key))
+        .map(({ id }) => id)
     }
 
     return result
@@ -281,10 +262,12 @@ const StudyPlan = () => {
                   const name = info?.name
                     ? `${info.name} (${courseId})`
                     : `קורס מספר ${courseId}`
-                  const difference = getDayDifference(courseId)
                   const included = currentCourses.some(
                     (course) => course.id === courseId
                   )
+                  const candidate = planCandidate(courseId)
+                  const offered = courseInfo[courseId] !== undefined
+                  const exams = offered ? compareExams(candidate, current, otherPlan) : undefined
                   const prerequisitesIssue = checkPrerequisites(
                     courseInfo[courseId]?.prerequisites,
                     pastCourses,
@@ -323,7 +306,7 @@ const StudyPlan = () => {
                         <Badge
                           mr={5}
                           variant="filled"
-                          color="green"
+                          color="green.9"
                           leftSection={<i className="fa-solid fa-check" />}
                         >
                           נמצא במערכת
@@ -336,7 +319,7 @@ const StudyPlan = () => {
                           <Badge
                             mr={5}
                             variant="filled"
-                            color="green"
+                            color="green.9"
                             leftSection={<i className="fa-solid fa-check" />}
                           >
                             נלקח בסמסטר{" "}
@@ -348,6 +331,7 @@ const StudyPlan = () => {
 
                       {prerequisitesIssue !== undefined && (
                         <Tooltip
+                          transitionProps={{ duration: 0 }}
                           label={
                             "לפי הקורסים שרשומים בסמסטרים קודמים, חסר " +
                             prerequisitesIssue
@@ -356,7 +340,7 @@ const StudyPlan = () => {
                           <Badge
                             mr={5}
                             variant="filled"
-                            color="red"
+                            color="orange.9"
                             leftSection={<i className="fa-solid fa-exclamation-circle" />}
                           >
                             חסרות דרישות קדם
@@ -369,7 +353,8 @@ const StudyPlan = () => {
                         courseInfo[courseId] === undefined && (
                           <Badge
                             mr={5}
-                            color="red"
+                            variant="filled"
+                            color="gray.7"
                             leftSection={<i className="fa-solid fa-xmark" />}
                           >
                             לא עובר בסמסטר הנבחר
@@ -378,29 +363,29 @@ const StudyPlan = () => {
 
                       {courseInfo[courseId] !== undefined &&
                         courseExamSources({ id: courseId }, courseInfo[courseId], "catalog").every(source => source.status === "ready") &&
-                        availableExams(courseId).length === 0 && (
+                        exams?.sittings === 0 && (!candidate.annual.length || otherPlan) && (
                           <Badge
                             mr={5}
-                            variant="filled"
-                            color="green"
+                            variant="default"
                             leftSection={<i className="fa-solid fa-check" />}
                           >
                             אין מועדי בחינות שפורסמו
                           </Badge>
                         )}
 
-                      {courseInfo[courseId] !== undefined &&
-                        difference !== undefined &&
-                        !isNaN(difference) &&
-                        !included && (
-                          <Badge
-                            mr={5}
-                            variant="default"
-                            leftSection={<i className="fa-solid fa-clock" />}
-                          >
-                            הפרש ימים מהמבחן הכי קרוב: {difference}
-                          </Badge>
-                        )}
+                      <PlanCourseInsights
+                        semester={semester}
+                        info={courseInfo[courseId]}
+                        weight={categoryCourses.courses[courseId]?.weight}
+                        annualGroups={candidate.annual}
+                        offeredSemesters={allTimeCourseInfo[courseId]?.semesters}
+                        included={included}
+                        hasGroups={candidate.selected.length > 0}
+                        hasSchedule={current.slots.length > 0}
+                        courseName={id => courseInfo[id]?.name ?? otherCatalog.courses[id]?.name ?? id}
+                        fit={offered ? lessonFit(candidate, current, otherPlan) : undefined}
+                        exams={exams}
+                      />
                     </div>
                   )
                 })}
