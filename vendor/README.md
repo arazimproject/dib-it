@@ -44,9 +44,8 @@ deployment. Switching the app's data host takes effect after releasing the
 app change.
 
 Generated datasets are ignored by Git and deployed directly from the local build
-to Vercel, without a separate GitHub Actions artifact. The Tools workflow is paused
-for review of the storage migration; the existing published snapshot stays live.
-See the TAU Tools PR and `CHANGES.md` for the cleanup and activation requirements.
+to Vercel, without a separate GitHub Actions artifact. The Tools workflow is active.
+If a run fails before publication, the existing published snapshot stays live.
 
 Annual groups and exam snapshots also come from `/data/annual-groups.json`.
 The corresponding scraper and its offline self-tests live in TAU Tools'
