@@ -36,8 +36,8 @@ from independently combining the same feeds.
 The old daily Dib It writer is disabled. The historical data branch is retained
 only so the currently deployed, older app can still read its last snapshot until
 the reviewed app change is released. No new code reads that GitHub branch. The
-Tools workflow remains paused during review and needs its deployment credential
-before automatic publication can be enabled. Updates to data then need no app release.
+Tools workflow is active and publishes automatically, using the deployment
+credential stored in that repository. Updates to data need no app release.
 
 This fork is maintained in `noam-isaac/dib-it`. See README for local setup,
 verification, and preview routing. Merge and production publication are separate
