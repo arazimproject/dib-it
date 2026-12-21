@@ -68,8 +68,7 @@ const PlanCourseInsights = ({
 
   const partlyAnnual = annualGroups.length > 0 && !!info && [...info.groups.keys()].some(group => !annualGroups.includes(group))
   const alternative = info ? undefined : alternativeSemester(offeredSemesters, semester)
-  // Unknown times of groups already chosen are named once, in the notice above the list.
-  const unknownFit = fit?.status === "unknown" && hasSchedule && fit.reason !== "selected" ? fit.reason : undefined
+  const unknownFit = fit?.status === "unknown" && hasSchedule ? fit.reason : undefined
 
   const clashDetails = fit?.status !== "clash" ? [] : fit.clashes.length
     ? [`${fit.types.join(", ")} — חופף ל:`, ...unique(fit.clashes.map(formatSlot))]
@@ -95,8 +94,8 @@ const PlanCourseInsights = ({
 
       {unknownFit && (
         <InsightBadge variant="default" icon="circle-question"
-          details={[unknownFit === "hours" ? "לחלק מהקבוצות אין שעות מלאות או מאומתות, ולכן לא ניתן לשלול חפיפה."
-            : "חלק מסוגי הקבוצות בקורס חופפים, אך ייתכן שלא כולם נדרשים. כדאי לבדוק את דרישות הקורס."]}>
+          details={[unknownFit === "types" ? "חלק מסוגי הקבוצות בקורס חופפים, אך ייתכן שלא כולם נדרשים. כדאי לבדוק את דרישות הקורס."
+            : "לחלק מהקבוצות אין שעות מלאות או מאומתות, ולכן לא ניתן לשלול חפיפה."]}>
           לא ניתן לבדוק התאמה לשעות
         </InsightBadge>
       )}

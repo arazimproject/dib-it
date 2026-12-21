@@ -13,6 +13,7 @@ const source = (b = false) => ({
     groups: [group("01", "שיעור", ["ג", "13:00-15:00"]), group("02", "תרגיל", ["א", "10:00-12:00"])] },
   second: { name: "קבוצה שנייה", groups: [group("01", "שיעור", ["ג", "13:00-15:00"]), group("02", "שיעור", ["א", "08:00-10:00"])] },
   self: { name: "חופף לעצמו", groups: [group("01", "שיעור", ["א", "08:00-10:00"]), group("02", "תרגיל", ["א", "09:00-11:00"])] },
+  squeezed: { name: "נדחק", groups: [group("01", "שיעור", ["א", "08:00-10:00"]), group("02", "תרגיל", ["א", "09:00-11:00"]), group("03", "תרגיל", ["ג", "12:00-14:00"])] },
   untimed: { name: "ללא שעות", groups: [group("01", "שיעור", ["א", "08:00-10:00"]), group("02", "תרגיל", ["", ""])] },
   annual: { name: "שנתי", groups: [group("01", "שיעור", b ? ["ה", "10:00-12:00"] : ["א", "10:00-12:00"])] },
   springOnly: { name: "אביב", exams: [{ moed: "א", date: "01/07/2027" }], groups: [group("01", "שיעור", ["ה", "11:00-13:00"])] },
@@ -39,8 +40,13 @@ describe("lesson fit", () => {
     expect(lessonFit(course("second"), autumn)).toEqual({ status: "fits" })
     expect(lessonFit(course("second", ["01"]), autumn).status).toBe("clash")
   })
-  test("free groups that only overlap each other still clash", () => {
-    expect(lessonFit(course("self"), autumn)).toEqual({ status: "clash", selected: false, types: ["שיעור", "תרגיל"], clashes: [] })
+  test("free groups that only overlap each other clash when the schedule blocks the alternatives", () => {
+    expect(lessonFit(course("squeezed"), autumn)).toEqual({ status: "clash", selected: false, types: ["שיעור", "תרגיל"], clashes: [] })
+  })
+  test("a course whose own types always overlap is not blamed on the schedule", () => {
+    expect(lessonFit(course("self"), autumn)).toEqual({ status: "unknown", reason: "types" })
+    expect(lessonFit(course("self", ["01"]), autumn)).toEqual({ status: "unknown", reason: "types" })
+    expect(lessonFit(course("self", ["01", "02"]), autumn)).toMatchObject({ status: "clash", selected: true })
   })
   test("unpublished times are never reported as fitting", () => {
     expect(lessonFit(course("untimed"), autumn).status).toBe("unknown")

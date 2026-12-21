@@ -44,7 +44,7 @@ export type LessonFit =
   | { status: "fits" }
   /**
    * hours: a group still to be chosen has unknown times. selected: only groups already chosen do.
-   * types: only a lesson type that may not be required is blocked.
+   * types: only a lesson type that may not be required is blocked, or the course's own types always overlap.
    */
   | { status: "unknown"; reason: "hours" | "selected" | "types" }
   /** selected: the groups already chosen are what clashes, not only groups that are still open. */
@@ -160,10 +160,13 @@ export const lessonFit = (candidate: PlanCandidate, current: PlanSemester, other
 
   // With no blocked type, every type has a free group but those groups overlap one another.
   const blocked = choices.filter((_, index) => !free[index]!.length)
+  const clashSelected = !findCombination(onlyFree(choicesFor([])))
+  // Groups that could never be combined, whatever the schedule, cannot all be required.
+  if (!blocked.length && !clashSelected && !findCombination(choices)) return { status: "unknown", reason: "types" }
   const blockedSlots = blocked.flat().flatMap(option => option.slots)
   return {
     status: "clash",
-    selected: !findCombination(onlyFree(choicesFor([]))),
+    selected: clashSelected,
     types: [...new Set((blocked.length ? blocked : choices).flat().map(option => option.type))],
     clashes: busy.filter(slot => blockedSlots.some(own => overlap(own, slot))),
   }

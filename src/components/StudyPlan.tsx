@@ -285,7 +285,9 @@ const StudyPlan = () => {
                   const offered = courseInfo[courseId] !== undefined
                   const fit = offered ? lessonFit(candidate, current, otherPlan) : undefined
                   // Without the other semester, an annual course is unchecked rather than missing hours.
-                  const unchecked = fit?.status === "unknown" && candidate.annual.length > 0 && !otherPlan
+                  // Chosen groups without hours are already named in the notice above the list.
+                  const explained = fit?.status === "unknown" && ((candidate.annual.length > 0 && !otherPlan)
+                    || (fit.reason === "selected" && unverified.includes(courseId)))
                   const exams = offered ? compareExams(candidate, current, otherPlan) : undefined
                   const prerequisitesIssue = checkPrerequisites(
                     courseInfo[courseId]?.prerequisites,
@@ -402,7 +404,7 @@ const StudyPlan = () => {
                         hasGroups={candidate.selected.length > 0}
                         hasSchedule={current.slots.length > 0 || (candidate.annual.length > 0 && !!otherPlan?.slots.length)}
                         courseName={courseName}
-                        fit={unchecked ? undefined : fit}
+                        fit={explained ? undefined : fit}
                         exams={exams}
                       />
                     </div>
