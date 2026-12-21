@@ -18,7 +18,7 @@ import { annualGroupIds, otherSemester } from "../annualCourses"
 import { useCourseInfo } from "../CourseInfoContext"
 import hash from "../color-hash"
 import { useLocalStorage, useURLValue } from "../hooks"
-import { useDibIt } from "../models"
+import { refreshAnnualClassification, useDibIt } from "../models"
 import { compareExams, compareKeys, examSortKey, lessonFit, planSemester } from "../planFit"
 import { saveStudyPlan } from "../plans"
 import { useCatalog } from "../useCatalog"
@@ -132,8 +132,12 @@ const StudyPlan = () => {
         לא ניתן לטעון את נתוני סמסטר {formatSemester(other)}, ולכן קורסים שנתיים נבדקו רק מול הסמסטר הנבחר.
         <Button variant="subtle" color="gray" onClick={otherCatalog.retry}>ניסיון נוסף</Button>
       </Alert>}
+      {dataReady && Object.keys(selectedPlan).length > 0 && otherCatalog.annualListMissing && <Alert color="yellow" role="alert" mb="xs">
+        רשימת הקורסים השנתיים של השנה הנבחרת אינה זמינה, ולכן קורסים שנתיים אינם מסומנים ונבדקו רק מול הסמסטר הנבחר.
+        <Button variant="subtle" color="gray" onClick={() => void refreshAnnualClassification().catch(() => {})}>ניסיון נוסף</Button>
+      </Alert>}
       {dataReady && Object.keys(selectedPlan).length > 0 && unverified.length > 0 && <Alert color="yellow" mb="xs">
-        בדיקת החפיפות חלקית: במערכת יש קבוצות בלי שעות מלאות או מאומתות ({unverified.map(courseName).join(", ")}).
+        בדיקת החפיפות חלקית: במערכת יש קבוצות שאינן בקטלוג או שאין להן שעות מלאות ומאומתות ({unverified.map(courseName).join(", ")}).
       </Alert>}
       {(loadingAllTimeCourseInfo || loadingSemesters || loadingPlans) && (
         <p
@@ -283,11 +287,10 @@ const StudyPlan = () => {
                   )
                   const candidate = planCandidate(courseId)
                   const offered = courseInfo[courseId] !== undefined
-                  const fit = offered ? lessonFit(candidate, current, otherPlan) : undefined
-                  // Without the other semester, an annual course is unchecked rather than missing hours.
+                  // Without the other semester, an annual course is judged by the selected semester alone.
+                  const fit = offered ? lessonFit(otherPlan ? candidate : { ...candidate, annual: [] }, current, otherPlan) : undefined
                   // Chosen groups without hours are already named in the notice above the list.
-                  const explained = fit?.status === "unknown" && ((candidate.annual.length > 0 && !otherPlan)
-                    || (fit.reason === "selected" && unverified.includes(courseId)))
+                  const explained = fit?.status === "unknown" && fit.reason === "selected" && unverified.includes(courseId)
                   const exams = offered ? compareExams(candidate, current, otherPlan) : undefined
                   const prerequisitesIssue = checkPrerequisites(
                     courseInfo[courseId]?.prerequisites,

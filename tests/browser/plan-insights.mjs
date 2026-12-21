@@ -12,14 +12,15 @@ const catalog = spring => ({
   "10000008": { name: "קורס עם הדרכה", exams: [], groups: [lesson("01", "שיעור", "ו", "10:00-12:00"), lesson("02", "הדרכה אישית", "ג", "12:00-14:00")] },
   "10000009": { name: "קורס עם תרגיל ללא שעות", exams: [], groups: [lesson("01", "שיעור", "ו", "12:00-14:00"), lesson("02", "תרגיל", "", "")] },
   "10000010": { name: "שנתי שחסר בסמסטר השני", exams: [], groups: [lesson(spring ? "02" : "01", "שיעור", "ו", "14:00-16:00")] },
+  "10000011": { name: "שנתי בלי שעות", exams: [], groups: [lesson("01", "שיעור", "", "")] },
   "10000007": { name: "קורס בלי שעות", exams: [], groups: [lesson("01", "שיעור", "", "")] },
   "10000004": { name: "קורס לאורך השנה", exams: [], groups: [lesson("01", "שיעור", spring ? "ה" : "ב", "10:00-12:00")] },
   ...spring ? { "10000005": { name: "קורס אביב", exams: [], groups: [lesson("01", "שיעור", "ה", "11:00-13:00")] } } : {},
 })
-const ids = ["10000001", "10000002", "10000003", "10000004", "10000005", "10000006", "10000007", "10000008", "10000009", "10000010"]
+const ids = ["10000001", "10000002", "10000003", "10000004", "10000005", "10000006", "10000007", "10000008", "10000009", "10000010", "10000011"]
 const annual = { version: 1, years: { "2027": {
   source: "https://www.ims.tau.ac.il/Tal/KR/Search_P.aspx", filter: "ckSem=0", verifiedAt: "2026-12-01",
-  groups: { "10000004": ["01"], "10000010": ["01"] }, exams: Object.fromEntries(["10000004", "10000010"].map(id =>
+  groups: { "10000004": ["01"], "10000010": ["01"], "10000011": ["01"] }, exams: Object.fromEntries(["10000004", "10000010", "10000011"].map(id =>
     [id, { verifiedAt: "2026-12-01T00:00:00Z", groups: { "01": [] } }])),
 } } }
 const server = await createServer({ define: { "import.meta.env.VITE_ENABLE_GOOGLE_SYNC": '"false"' },
@@ -32,14 +33,14 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 844 } })
     page.setDefaultTimeout(10000)
     const errors = []
-    const spring = { fails: false }
+    const failing = new Set()
     page.on("pageerror", error => errors.push(error.message))
     await page.route("**/*", route => {
       const url = new URL(route.request().url())
       if (url.hostname !== "127.0.0.1") return route.abort()
       if (!url.pathname.startsWith("/data/")) return route.continue()
       const filename = url.pathname.split("/").pop()
-      if (filename === "courses-2027b.json" && spring.fails) return route.fulfill({ status: 500 })
+      if (failing.has(filename)) return route.fulfill({ status: 500 })
       return route.fulfill({ json: filename === "info.json" ? { currentSemester: "2027a", semesters: { "2027a": {}, "2027b": {} } }
         : filename === "annual-groups.json" ? annual
         : filename === "plans-2027.json" ? { "פקולטה": { "תוכנית": { "חובה": { count: 1, courses: Object.fromEntries(ids.map(id => [id, { id, weight: "4" }])) } } } }
@@ -64,7 +65,7 @@ try {
       return text
     }
     const load = () => page.goto(`http://127.0.0.1:${server.httpServer.address().port}`)
-    return { page, errors, spring, row, details, load }
+    return { page, errors, failing, row, details, load }
   }
   const taken = { id: "10000001", groups: ["01"] }, springTaken = { id: "10000005", groups: ["01"] }
   for (const width of [1280, 390]) {
@@ -142,23 +143,38 @@ try {
   await partial.row("10000009").getByText("לא ניתן לבדוק התאמה לשעות", { exact: true }).waitFor()
   await partial.row("10000010").getByText("לא ניתן לבדוק התאמה לשעות", { exact: true }).waitFor()
   assert.doesNotMatch(await partial.row("10000007").innerText(), /לא ניתן לבדוק/, "the notice already names it")
-  assert.match(await partial.page.getByRole("alert").filter({ hasText: "בדיקת החפיפות חלקית" }).innerText(), /\(קורס בלי שעות\)/)
+  assert.match(await partial.page.getByRole("alert").filter({ hasText: "בדיקת החפיפות חלקית" }).innerText(), /\(קורס חופף, קורס בלי שעות\)/)
   assert.deepEqual(partial.errors, [])
   await partial.page.close()
 
   // A failed load of the other semester is named as such, and can be retried.
-  const failed = await open(1280, { "2027b": [springTaken] })
-  failed.spring.fails = true
+  const failed = await open(1280, { "2027a": [taken], "2027b": [springTaken] })
+  failed.failing.add("courses-2027b.json")
   await failed.load()
   const alert = failed.page.getByRole("alert").filter({ hasText: "2027ב'" })
   await alert.waitFor()
   assert.doesNotMatch(await failed.row("10000004").innerText(), /לא ניתן לבדוק/)
-  failed.spring.fails = false
+  await failed.row("10000011").getByText("לא ניתן לבדוק התאמה לשעות", { exact: true }).waitFor()
+  failed.failing.clear()
   await alert.getByRole("button").click()
   await failed.row("10000004").getByText("לא משתלב במערכת", { exact: true }).waitFor()
   await alert.waitFor({ state: "detached" })
   assert.deepEqual(failed.errors, [])
   await failed.page.close()
+
+  // Without the annual list, annual courses cannot be recognized; the plan says so and can retry.
+  const unlisted = await open(1280, { "2027a": [taken], "2027b": [springTaken] })
+  unlisted.failing.add("annual-groups.json")
+  await unlisted.load()
+  const missingList = unlisted.page.getByRole("alert").filter({ hasText: "רשימת הקורסים השנתיים" })
+  await missingList.waitFor()
+  assert.doesNotMatch(await unlisted.row("10000004").innerText(), /שנתי|משתלב/)
+  unlisted.failing.clear()
+  await missingList.getByRole("button").click()
+  await unlisted.row("10000004").getByText("לא משתלב במערכת", { exact: true }).waitFor()
+  await missingList.waitFor({ state: "detached" })
+  assert.deepEqual(unlisted.errors, [])
+  await unlisted.page.close()
   console.log("PASS plan insights: lesson clashes, exam-day conflicts, annual courses across semesters, other-semester offering")
 } finally {
   await browser?.close()

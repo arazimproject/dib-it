@@ -18,7 +18,7 @@ export interface PlanSemester {
   catalog: CatalogCourses
   courses: DibItCourse[]
   slots: LessonSlot[]
-  /** Courses with a selected group whose times are missing or contradictory, so `slots` lacks them. */
+  /** Courses with a selected group that left the catalog, or whose times are missing or contradictory, so `slots` lacks them. */
   unverified: string[]
   scheduledExams: CourseExam[]
 }
@@ -88,7 +88,9 @@ export const planSemester = (semester: string, catalog: CatalogCourses, courses:
   return {
     semester, catalog, courses,
     slots: selected.flatMap(({ slots }) => slots),
-    unverified: [...new Set(selected.filter(({ complete }) => !complete).map(({ id }) => id))],
+    unverified: [...new Set(courses.map(course => course.id).filter((id, index) =>
+      courses[index]!.groups?.some(group => !catalog[id]?.groups.has(group))
+      || selected.some(group => group.id === id && !group.complete)))],
     scheduledExams: collectExams(courses, catalog),
   }
 }

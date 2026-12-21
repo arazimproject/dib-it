@@ -76,6 +76,11 @@ describe("lesson fit", () => {
     expect(planSemester("2027a", conflicting, [{ id: "x", groups: ["01"] }]).unverified).toEqual(["x"])
     expect(autumn.unverified).toEqual([])
   })
+  test("a scheduled group that left the catalog is reported, not treated as free time", () => {
+    const plan = planSemester("2027a", catalog("2027a"), [{ id: "busy", groups: ["01", "99"] }, { id: "gone", groups: ["01"] }, { id: "free" }])
+    expect(plan.unverified).toEqual(["busy", "gone"])
+    expect(plan.slots).toHaveLength(1)
+  })
   test("a clash says whether the groups already chosen cause it", () => {
     const selected = (groups: string[]) => lessonFit(course("blocked", groups), autumn)
     expect(selected(["02"])).toMatchObject({ status: "clash", selected: false, types: ["שיעור"] })
