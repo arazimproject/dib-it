@@ -15,7 +15,7 @@ export interface AnnualChange {
   awaitingClassification?: true | undefined
 }
 
-const otherSemester = (semester: string) => semester.slice(0, 4) + (semester.endsWith("a") ? "b" : "a")
+export const otherSemester = (semester: string) => semester.slice(0, 4) + (semester.endsWith("a") ? "b" : "a")
 // Course IDs already index each source; checking one course must not import every course.
 const localCourse = (view: DibIt, id: string): SemesterCourseInfo | undefined =>
   Object.values(view.customCourses ?? {}).reduce((course, source) => source[id] ?? course, lautmanCourses[id])

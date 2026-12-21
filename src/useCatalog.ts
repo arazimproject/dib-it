@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { annualYear } from "./annualRegistry"
 import { resolveCatalog } from "./catalog"
-import { catalogVersion, getSemesterCatalogs, hasAnnualFeedFailed, loadGeneralInfo, loadSemesterCourses, subscribeCatalog } from "./catalogData"
+import { catalogVersion, getSemesterCatalogs, hasAnnualFeedFailed, isAnnualFeedLoading, loadGeneralInfo, loadSemesterCourses, subscribeCatalog } from "./catalogData"
 import { reconcileCatalogs, refreshAnnualClassification } from "./models"
 
 /** Both the current semester and historical course details use the same loading boundary. */
@@ -38,5 +38,7 @@ export const useCatalog = (semester?: string, custom?: Record<string, SemesterCo
     ? resolveCatalog(semester, getSemesterCatalogs()[semester] ?? {}, annualYear(semester.slice(0, 4)), custom, hasAnnualFeedFailed())
     : {}, [semester, custom, version])
   const current = result?.semester === (semester ?? "") && result.attempt === attempt
-  return { courses, ready: current && !result.failed, failed: current && result.failed, retry: () => setAttempt(value => value + 1), attempt }
+  // Without the year's list, an annual course looks like any other.
+  const annualListMissing = !!semester && !annualYear(semester.slice(0, 4)) && !isAnnualFeedLoading()
+  return { courses, annualListMissing, ready: current && !result.failed, failed: current && result.failed, retry: () => setAttempt(value => value + 1), attempt }
 }

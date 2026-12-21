@@ -16,39 +16,6 @@ export const SEMESTERS_TO_HEBREW: Record<string, string> = {
   b: "ב'",
 }
 
-export const getClosestValue = (value: number, sortedList: number[]) => {
-  const first = sortedList[0], last = sortedList[sortedList.length - 1]
-  if (first === undefined || last === undefined) return undefined
-  // Binary search the last x that is smaller than value
-  if (value <= first) {
-    return first
-  }
-  if (value >= last) {
-    return last
-  }
-
-  let low = 0,
-    high = sortedList.length - 1
-  while (high > low + 1) {
-    const middle = Math.floor((low + high) / 2)
-    const middleValue = sortedList[middle]
-    if (middleValue === undefined) return undefined
-    if (value >= middleValue) {
-      low = middle
-    } else {
-      high = middle
-    }
-  }
-
-  const lower = sortedList[low], upper = sortedList[high]
-  if (lower === undefined || upper === undefined) return undefined
-  if (Math.abs(lower - value) < Math.abs(upper - value)) {
-    return lower
-  }
-
-  return upper
-}
-
 export const getColor = (course: DibItCourse): string => {
   return course.color ?? getDefaultColor(course)
 }

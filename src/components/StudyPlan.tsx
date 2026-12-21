@@ -1,6 +1,7 @@
+import { Fragment } from "react"
 import { dataUrls } from "../dataUrls"
 import { allTimeCoursesSchema, booleanSchema, generalInfoSchema, semesterPlansSchema } from "../schemas"
-import { collectExams, courseExamSources } from "../exams"
+import { courseExamSources } from "../exams"
 import ExamDataNotice from "./ExamDataNotice"
 import {
   ActionIcon,
@@ -13,18 +14,20 @@ import {
   Text,
   Tooltip,
 } from "@mantine/core"
+import { annualGroupIds, otherSemester } from "../annualCourses"
 import { useCourseInfo } from "../CourseInfoContext"
 import hash from "../color-hash"
 import { useLocalStorage, useURLValue } from "../hooks"
-import { useDibIt } from "../models"
+import { refreshAnnualClassification, useDibIt } from "../models"
+import { compareExams, compareKeys, examSortKey, lessonFit, planSemester } from "../planFit"
 import { saveStudyPlan } from "../plans"
+import { useCatalog } from "../useCatalog"
+import PlanCourseInsights from "./PlanCourseInsights"
 import {
   checkPrerequisites,
   FIRST_SEMESTER,
   formatSemester,
-  getClosestValue,
   getPastAndPresentCourses,
-  MILLISECONDS_IN_DAY,
 } from "../utilities"
 
 const StudyPlan = () => {
@@ -56,45 +59,29 @@ const StudyPlan = () => {
     })))
 
   const semester = dibIt.semester
-  if (!semester) return null
+  const other = semester && otherSemester(semester)
+  const otherCatalog = useCatalog(other, dibIt.customCourses)
+  if (!semester || !other) return null
   const currentCourses = dibIt.courses?.[semester] ?? []
   const selectedPlan = plans[dibIt.school ?? ""]?.[dibIt.studyPlan ?? ""] ?? {}
 
-  const courseDates = collectExams(currentCourses, courseInfo).map(exam => exam.date.getTime()).sort((a, b) => a - b)
-  const availableExams = (courseId: string) => collectExams([{ id: courseId }], courseInfo, "catalog")
+  const current = planSemester(semester, courseInfo, currentCourses)
+  const otherPlan = otherCatalog.ready ? planSemester(other, otherCatalog.courses, dibIt.courses?.[other] ?? []) : undefined
+  // The other semester matters only to annual courses.
+  const hasAnnual = Object.values(selectedPlan).some(category =>
+    Object.keys(category?.courses ?? {}).some(id => annualGroupIds(dibIt, semester, id).length > 0))
+  const courseName = (id: string) => courseInfo[id]?.name ?? otherCatalog.courses[id]?.name ?? id
+  const unverified = [...new Set([...current.unverified, ...hasAnnual && otherPlan ? otherPlan.unverified : []])]
+  const planCandidate = (courseId: string) => ({
+    id: courseId,
+    // A saved group can disappear from the catalog; the course then has no usable selection.
+    selected: (currentCourses.find(course => course.id === courseId)?.groups ?? [])
+      .filter(group => courseInfo[courseId]?.groups.has(group)),
+    annual: annualGroupIds(dibIt, semester, courseId),
+  })
 
-  const getDayDifference = (courseId: string) => {
-    if (courseDates.length === 0) return
-    const time = availableExams(courseId)[0]?.date.getTime()
-    if (time === undefined) return
-    const closest = getClosestValue(time, courseDates)
-    if (closest === undefined) return
-    const difference = Math.round(
-      Math.abs(closest - time) / MILLISECONDS_IN_DAY
-    )
-    return difference
-  }
-
-  const getSortingValue = (courseId: string) => {
-    if (currentCourses.some((course) => course.id === courseId)) {
-      return 99999999999
-    }
-
-    const date = availableExams(courseId)
-
-    if (date.length === 0) {
-      return -100000000000
-    }
-
-    if (courseDates.length === 0) {
-      return 0
-    }
-
-    const time = date[0]?.date.getTime()
-    if (time === undefined) return -100000000000
-    const difference = Math.abs((getClosestValue(time, courseDates) ?? time) - time)
-    return -difference
-  }
+  const getSortKey = (courseId: string) => currentCourses.some(course => course.id === courseId)
+    ? [Number.MAX_SAFE_INTEGER] : examSortKey(compareExams(planCandidate(courseId), current, otherPlan))
 
   const possiblySortAndFilter = (a: string[]) => {
     let result = [...a]
@@ -107,7 +94,9 @@ const StudyPlan = () => {
     if (sorted) {
       result = result
         .filter((x) => courseInfo[x] !== undefined)
-        .sort((x, y) => getSortingValue(x) - getSortingValue(y))
+        .map((id) => ({ id, key: getSortKey(id) }))
+        .sort((x, y) => compareKeys(x.key, y.key))
+        .map(({ id }) => id)
     }
 
     return result
@@ -138,6 +127,17 @@ const StudyPlan = () => {
       {(planLoad.failed || courseLoad.failed || semesterLoad.failed) && <Alert color="red" role="alert" mb="xs">
         לא ניתן לטעון את נתוני תוכניות הלימוד. הבחירות שלכם נשמרו.
         <Button variant="subtle" color="gray" onClick={() => { planLoad.retry(); courseLoad.retry(); semesterLoad.retry() }}>ניסיון נוסף</Button>
+      </Alert>}
+      {dataReady && hasAnnual && otherCatalog.failed && <Alert color="red" role="alert" mb="xs">
+        לא ניתן לטעון את נתוני סמסטר {formatSemester(other)}, ולכן קורסים שנתיים נבדקו רק מול הסמסטר הנבחר.
+        <Button variant="subtle" color="gray" onClick={otherCatalog.retry}>ניסיון נוסף</Button>
+      </Alert>}
+      {dataReady && Object.keys(selectedPlan).length > 0 && otherCatalog.annualListMissing && <Alert color="yellow" role="alert" mb="xs">
+        רשימת הקורסים השנתיים של השנה הנבחרת אינה זמינה, ולכן קורסים שנתיים אינם מסומנים ונבדקו רק מול הסמסטר הנבחר.
+        <Button variant="subtle" color="gray" onClick={() => void refreshAnnualClassification().catch(() => {})}>ניסיון נוסף</Button>
+      </Alert>}
+      {dataReady && Object.keys(selectedPlan).length > 0 && unverified.length > 0 && <Alert color="yellow" mb="xs">
+        בדיקת החפיפות חלקית: במערכת יש קבוצות שאינן בקטלוג או שאין להן שעות מלאות ומאומתות ({unverified.map(courseName).join(", ")}).
       </Alert>}
       {(loadingAllTimeCourseInfo || loadingSemesters || loadingPlans) && (
         <p
@@ -256,6 +256,8 @@ const StudyPlan = () => {
               return <></>
             }
 
+            const courseIds = possiblySortAndFilter(Object.keys(categoryCourses.courses))
+
             return (
               <div
                 key={key}
@@ -273,18 +275,23 @@ const StudyPlan = () => {
                 }}
               >
                 <h2 style={{ marginBottom: 10 }}>{key}</h2>
-                {possiblySortAndFilter(
-                  Object.keys(categoryCourses.courses)
-                ).map((courseId: string) => {
+                {/* A moved row gets no pointer-leave event, so a new order remounts the rows to close open details. */}
+                <Fragment key={courseIds.join()}>{courseIds.map((courseId: string) => {
                   const info =
                     courseInfo[courseId] ?? allTimeCourseInfo[courseId]
                   const name = info?.name
                     ? `${info.name} (${courseId})`
                     : `קורס מספר ${courseId}`
-                  const difference = getDayDifference(courseId)
                   const included = currentCourses.some(
                     (course) => course.id === courseId
                   )
+                  const candidate = planCandidate(courseId)
+                  const offered = courseInfo[courseId] !== undefined
+                  // Without the other semester, an annual course is judged by the selected semester alone.
+                  const fit = offered ? lessonFit(otherPlan ? candidate : { ...candidate, annual: [] }, current, otherPlan) : undefined
+                  // Chosen groups without hours are already named in the notice above the list.
+                  const explained = fit?.status === "unknown" && fit.reason === "selected" && unverified.includes(courseId)
+                  const exams = offered ? compareExams(candidate, current, otherPlan) : undefined
                   const prerequisitesIssue = checkPrerequisites(
                     courseInfo[courseId]?.prerequisites,
                     pastCourses,
@@ -323,7 +330,7 @@ const StudyPlan = () => {
                         <Badge
                           mr={5}
                           variant="filled"
-                          color="green"
+                          color="green.9"
                           leftSection={<i className="fa-solid fa-check" />}
                         >
                           נמצא במערכת
@@ -336,7 +343,7 @@ const StudyPlan = () => {
                           <Badge
                             mr={5}
                             variant="filled"
-                            color="green"
+                            color="green.9"
                             leftSection={<i className="fa-solid fa-check" />}
                           >
                             נלקח בסמסטר{" "}
@@ -348,6 +355,7 @@ const StudyPlan = () => {
 
                       {prerequisitesIssue !== undefined && (
                         <Tooltip
+                          transitionProps={{ duration: 0 }}
                           label={
                             "לפי הקורסים שרשומים בסמסטרים קודמים, חסר " +
                             prerequisitesIssue
@@ -356,7 +364,7 @@ const StudyPlan = () => {
                           <Badge
                             mr={5}
                             variant="filled"
-                            color="red"
+                            color="orange.9"
                             leftSection={<i className="fa-solid fa-exclamation-circle" />}
                           >
                             חסרות דרישות קדם
@@ -369,7 +377,8 @@ const StudyPlan = () => {
                         courseInfo[courseId] === undefined && (
                           <Badge
                             mr={5}
-                            color="red"
+                            variant="filled"
+                            color="gray.7"
                             leftSection={<i className="fa-solid fa-xmark" />}
                           >
                             לא עובר בסמסטר הנבחר
@@ -378,32 +387,32 @@ const StudyPlan = () => {
 
                       {courseInfo[courseId] !== undefined &&
                         courseExamSources({ id: courseId }, courseInfo[courseId], "catalog").every(source => source.status === "ready") &&
-                        availableExams(courseId).length === 0 && (
+                        exams?.sittings === 0 && (!candidate.annual.length || otherPlan) && (
                           <Badge
                             mr={5}
-                            variant="filled"
-                            color="green"
+                            variant="default"
                             leftSection={<i className="fa-solid fa-check" />}
                           >
                             אין מועדי בחינות שפורסמו
                           </Badge>
                         )}
 
-                      {courseInfo[courseId] !== undefined &&
-                        difference !== undefined &&
-                        !isNaN(difference) &&
-                        !included && (
-                          <Badge
-                            mr={5}
-                            variant="default"
-                            leftSection={<i className="fa-solid fa-clock" />}
-                          >
-                            הפרש ימים מהמבחן הכי קרוב: {difference}
-                          </Badge>
-                        )}
+                      <PlanCourseInsights
+                        semester={semester}
+                        info={courseInfo[courseId]}
+                        weight={categoryCourses.courses[courseId]?.weight}
+                        annualGroups={candidate.annual}
+                        offeredSemesters={allTimeCourseInfo[courseId]?.semesters}
+                        included={included}
+                        hasGroups={candidate.selected.length > 0}
+                        hasSchedule={current.slots.length > 0 || (candidate.annual.length > 0 && !!otherPlan?.slots.length)}
+                        courseName={courseName}
+                        fit={explained ? undefined : fit}
+                        exams={exams}
+                      />
                     </div>
                   )
-                })}
+                })}</Fragment>
               </div>
             )
           }
