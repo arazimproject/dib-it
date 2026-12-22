@@ -281,3 +281,63 @@ body,
 
 .exam-search { padding: 8px 0 24px; }
 .exam-search-row { padding: 7px 0; border-bottom: 1px solid var(--mantine-color-default-border); }
+
+/* Study plan */
+.plan-category {
+  margin-top: 10px;
+  padding: 5px 10px;
+  border: 5px solid;
+  border-radius: 10px;
+}
+
+.plan-category > h2 { margin-bottom: 10px; }
+
+.plan-category > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.plan-row { margin: 5px 0; overflow-wrap: anywhere; }
+.plan-row > * { vertical-align: middle; }
+.plan-row > * + * { margin-inline-start: 2px; }
+.plan-row .plan-badge {
+  height: auto;
+  max-width: 100%;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 19px;
+  letter-spacing: normal;
+  white-space: normal;
+}
+
+.plan-details { display: inline-block; max-width: 100%; }
+.plan-details > button {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  background: none;
+  border: none;
+  cursor: help;
+}
+.plan-lines {
+  max-height: calc(50dvh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.plan-lines > div + div { border-top: 1px solid #8888; margin-top: 5px; padding-top: 5px; }
+.plan-details [aria-expanded="true"] .fa-chevron-down { transform: rotate(180deg); }
+.plan-badge .fa-chevron-down { font-size: 8px; }
+.plan-note { display: inline-block; font-size: 13px; }
+
+/* Marks text that says more on hover, focus or touch. */
+.plan-more {
+  text-decoration: underline dotted 1px;
+  text-underline-offset: 3px;
+  cursor: help;
+}

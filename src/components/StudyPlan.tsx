@@ -1,4 +1,3 @@
-import { Fragment } from "react"
 import { dataUrls } from "../dataUrls"
 import { allTimeCoursesSchema, booleanSchema, generalInfoSchema, semesterPlansSchema } from "../schemas"
 import { courseExamSources } from "../exams"
@@ -6,23 +5,24 @@ import ExamDataNotice from "./ExamDataNotice"
 import {
   ActionIcon,
   Alert,
-  Badge,
   Button,
   Loader,
   Select,
   Switch,
   Text,
   Tooltip,
+  isLightColor,
+  useMantineColorScheme,
 } from "@mantine/core"
 import { annualGroupIds, otherSemester } from "../annualCourses"
 import { useCourseInfo } from "../CourseInfoContext"
 import hash from "../color-hash"
 import { useLocalStorage, useURLValue } from "../hooks"
 import { refreshAnnualClassification, useDibIt } from "../models"
-import { compareExams, compareKeys, examSortKey, lessonFit, planSemester } from "../planFit"
+import { alternativeSemester, compareExams, compareKeys, examSortKey, jointSchedule, lessonFit, planSemester } from "../planFit"
 import { saveStudyPlan } from "../plans"
 import { useCatalog } from "../useCatalog"
-import PlanCourseInsights from "./PlanCourseInsights"
+import PlanCourseRow from "./PlanCourseRow"
 import {
   checkPrerequisites,
   FIRST_SEMESTER,
@@ -30,7 +30,15 @@ import {
   getPastAndPresentCourses,
 } from "../utilities"
 
+/** A category's color laid over the page, with whichever text color stands out more against the result. */
+const categoryColors = (category: string, page: number) => {
+  const opacity = 0xbb / 255
+  const fill = `rgb(${hash.rgb(category).map(channel => Math.round(channel * opacity + page * (1 - opacity))).join(", ")})`
+  return { borderColor: hash.hex(category), backgroundColor: fill, color: isLightColor(fill) ? "black" : "white" }
+}
+
 const StudyPlan = () => {
+  const { colorScheme } = useMantineColorScheme()
   const [dibIt, setDibIt] = useDibIt()
   const [sorted, setSorted] = useLocalStorage({
     schema: booleanSchema,
@@ -65,20 +73,40 @@ const StudyPlan = () => {
   const currentCourses = dibIt.courses?.[semester] ?? []
   const selectedPlan = plans[dibIt.school ?? ""]?.[dibIt.studyPlan ?? ""] ?? {}
 
-  const current = planSemester(semester, courseInfo, currentCourses)
-  const otherPlan = otherCatalog.ready ? planSemester(other, otherCatalog.courses, dibIt.courses?.[other] ?? []) : undefined
-  // The other semester matters only to annual courses.
-  const hasAnnual = Object.values(selectedPlan).some(category =>
-    Object.keys(category?.courses ?? {}).some(id => annualGroupIds(dibIt, semester, id).length > 0))
+  const annualGroups = (id: string) => annualGroupIds(dibIt, semester, id)
+  const current = planSemester(semester, courseInfo, currentCourses, annualGroups)
+  const otherPlan = otherCatalog.ready ? planSemester(other, otherCatalog.courses, dibIt.courses?.[other] ?? [], annualGroups) : undefined
+  // An annual course already in the schedule can constrain a single-semester addition too.
+  const joint = otherPlan && jointSchedule(current, otherPlan)
+  const hasAnnual = current.scheduled.some(course => course.annual.length) || Object.values(selectedPlan).some(category =>
+    Object.keys(category?.courses ?? {}).some(id => annualGroups(id).length > 0))
   const courseName = (id: string) => courseInfo[id]?.name ?? otherCatalog.courses[id]?.name ?? id
-  const unverified = [...new Set([...current.unverified, ...hasAnnual && otherPlan ? otherPlan.unverified : []])]
+  const unverified = [...new Set([...current.unverified, ...hasAnnual && joint ? joint.unverified : []])]
   const planCandidate = (courseId: string) => ({
     id: courseId,
-    // A saved group can disappear from the catalog; the course then has no usable selection.
-    selected: (currentCourses.find(course => course.id === courseId)?.groups ?? [])
-      .filter(group => courseInfo[courseId]?.groups.has(group)),
-    annual: annualGroupIds(dibIt, semester, courseId),
+    annual: annualGroups(courseId),
   })
+
+  const savedSemesters = (courseId: string) => Object.keys(dibIt.courses ?? {}).sort()
+    .filter(saved => dibIt.courses?.[saved]?.some(course => course.id === courseId))
+
+  /** Where else the course belongs: when it was taken or is planned, and when it is offered if not now. */
+  const courseStatus = (courseId: string) => {
+    const all = savedSemesters(courseId)
+    // A course in the selected schedule is about this semester, wherever else it was saved.
+    const saved = all.includes(semester) ? [] : all
+    // Like the prerequisites, whatever comes before the selected semester counts as taken.
+    const taken = saved.filter(value => value < semester || value <= (generalInfo.currentSemester ?? "")).pop()
+    const planned = taken ? undefined : saved[0]
+    const alternative = courseInfo[courseId] ? undefined : alternativeSemester(allTimeCourseInfo[courseId]?.semesters, semester)
+    return {
+      taken: taken && `נלקח בסמסטר ${formatSemester(taken)}`,
+      planned: planned && `מתוכנן לסמסטר ${formatSemester(planned)}`,
+      offered: alternative && alternative.semester !== planned
+        ? `${alternative.past ? "נלמד לאחרונה ב-" : "עובר ב-"}${formatSemester(alternative.semester)}`
+        : undefined,
+    }
+  }
 
   const getSortKey = (courseId: string) => currentCourses.some(course => course.id === courseId)
     ? [Number.MAX_SAFE_INTEGER] : examSortKey(compareExams(planCandidate(courseId), current, otherPlan))
@@ -87,7 +115,7 @@ const StudyPlan = () => {
     let result = [...a]
     if (hideTakenCourses) {
       result = result.filter(
-        (x) => courseIdToFirstSemesterTaken[x] === undefined
+        (x) => savedSemesters(x).length === 0
       )
     }
 
@@ -100,13 +128,6 @@ const StudyPlan = () => {
     }
 
     return result
-  }
-
-  const courseIdToFirstSemesterTaken: Record<string, string> = {}
-  for (const semester in dibIt.courses) {
-    for (const course of dibIt.courses[semester] ?? []) {
-      courseIdToFirstSemesterTaken[course.id] = semester
-    }
   }
 
   const [pastCourses, pastAndPresentCourses] = getPastAndPresentCourses(
@@ -123,7 +144,7 @@ const StudyPlan = () => {
         marginLeft: 10,
       }}
     >
-      <ExamDataNotice courses={currentCourses} />
+      <ExamDataNotice courses={currentCourses} scope="catalog" />
       {(planLoad.failed || courseLoad.failed || semesterLoad.failed) && <Alert color="red" role="alert" mb="xs">
         לא ניתן לטעון את נתוני תוכניות הלימוד. הבחירות שלכם נשמרו.
         <Button variant="subtle" color="gray" onClick={() => { planLoad.retry(); courseLoad.retry(); semesterLoad.retry() }}>ניסיון נוסף</Button>
@@ -137,7 +158,7 @@ const StudyPlan = () => {
         <Button variant="subtle" color="gray" onClick={() => void refreshAnnualClassification().catch(() => {})}>ניסיון נוסף</Button>
       </Alert>}
       {dataReady && Object.keys(selectedPlan).length > 0 && unverified.length > 0 && <Alert color="yellow" mb="xs">
-        בדיקת החפיפות חלקית: במערכת יש קבוצות שאינן בקטלוג או שאין להן שעות מלאות ומאומתות ({unverified.map(courseName).join(", ")}).
+        בדיקת החפיפות חלקית: לקורסים הבאים במערכת אין שעות מלאות ומאומתות בקטלוג ({unverified.map(courseName).join(", ")}).
       </Alert>}
       {(loadingAllTimeCourseInfo || loadingSemesters || loadingPlans) && (
         <p
@@ -249,7 +270,6 @@ const StudyPlan = () => {
       {dataReady && (plans[dibIt.school!] ?? {})[dibIt.studyPlan ?? ""] !== undefined &&
         Object.keys(selectedPlan).map(
           (key) => {
-            const textColor = hash.hsl(key)[2] > 0.5 ? "black" : "white"
             const categoryCourses = selectedPlan[key]
 
             if (!categoryCourses?.courses) {
@@ -259,161 +279,49 @@ const StudyPlan = () => {
             const courseIds = possiblySortAndFilter(Object.keys(categoryCourses.courses))
 
             return (
-              <div
-                key={key}
-                style={{
-                  borderColor: hash.hex(key),
-                  borderWidth: 5,
-                  borderStyle: "solid",
-                  backgroundColor: hash.hex(key) + "bb",
-                  color: textColor,
-                  marginTop: 10,
-                  borderRadius: 10,
-                  padding: 5,
-                  paddingRight: 10,
-                  paddingLeft: 10,
-                }}
-              >
-                <h2 style={{ marginBottom: 10 }}>{key}</h2>
+              <section key={key} className="plan-category" style={categoryColors(key, colorScheme === "dark" ? 0x22 : 0xff)}>
+                <h2>{key}</h2>
                 {/* A moved row gets no pointer-leave event, so a new order remounts the rows to close open details. */}
-                <Fragment key={courseIds.join()}>{courseIds.map((courseId: string) => {
-                  const info =
-                    courseInfo[courseId] ?? allTimeCourseInfo[courseId]
-                  const name = info?.name
-                    ? `${info.name} (${courseId})`
-                    : `קורס מספר ${courseId}`
-                  const included = currentCourses.some(
-                    (course) => course.id === courseId
-                  )
+                <ul key={courseIds.join()}>{courseIds.map((courseId: string) => {
+                  const info = courseInfo[courseId]
                   const candidate = planCandidate(courseId)
-                  const offered = courseInfo[courseId] !== undefined
+                  const included = currentCourses.some(course => course.id === courseId)
+                  // Hours matter before a course is added; afterwards they are arranged in the schedule itself.
                   // Without the other semester, an annual course is judged by the selected semester alone.
-                  const fit = offered ? lessonFit(otherPlan ? candidate : { ...candidate, annual: [] }, current, otherPlan) : undefined
-                  // Chosen groups without hours are already named in the notice above the list.
-                  const explained = fit?.status === "unknown" && fit.reason === "selected" && unverified.includes(courseId)
-                  const exams = offered ? compareExams(candidate, current, otherPlan) : undefined
-                  const prerequisitesIssue = checkPrerequisites(
-                    courseInfo[courseId]?.prerequisites,
-                    pastCourses,
-                    pastAndPresentCourses,
-                    (courseId) =>
-                      `${allTimeCourseInfo[courseId]?.name} (${courseId})`
-                  )
+                  const fit = info && !included ? lessonFit(otherPlan ? candidate : { ...candidate, annual: [] }, current, otherPlan, joint) : undefined
+                  const exams = info ? compareExams(candidate, current, otherPlan) : undefined
 
                   return (
-                    <div
+                    <PlanCourseRow
                       key={courseId}
-                      style={{ marginTop: 5, marginBottom: 5 }}
-                    >
-                      <span style={{ color: textColor }}>{name}</span>
-
-                      {courseInfo[courseId] !== undefined && !included && (
-                        <Button
-                          variant="default"
-                          style={{ marginInlineStart: 5 }}
-                          leftSection={<i className="fa-solid fa-plus" />}
-                          size="xs"
-                          onClick={() => {
-                            setDibIt(current => {
-                              const courses = current.courses?.[semester] ?? []
-                              return courses.some(course => course.id === courseId) ? current : {
-                                ...current, courses: { ...current.courses, [semester]: [...courses, { id: courseId }] },
-                              }
-                            })
-                          }}
-                        >
-                          הוספה
-                        </Button>
-                      )}
-
-                      {included && (
-                        <Badge
-                          mr={5}
-                          variant="filled"
-                          color="green.9"
-                          leftSection={<i className="fa-solid fa-check" />}
-                        >
-                          נמצא במערכת
-                        </Badge>
-                      )}
-
-                      {!included &&
-                        courseIdToFirstSemesterTaken[courseId] !==
-                          undefined && (
-                          <Badge
-                            mr={5}
-                            variant="filled"
-                            color="green.9"
-                            leftSection={<i className="fa-solid fa-check" />}
-                          >
-                            נלקח בסמסטר{" "}
-                            {formatSemester(
-                              courseIdToFirstSemesterTaken[courseId]
-                            )}
-                          </Badge>
-                        )}
-
-                      {prerequisitesIssue !== undefined && (
-                        <Tooltip
-                          transitionProps={{ duration: 0 }}
-                          label={
-                            "לפי הקורסים שרשומים בסמסטרים קודמים, חסר " +
-                            prerequisitesIssue
-                          }
-                        >
-                          <Badge
-                            mr={5}
-                            variant="filled"
-                            color="orange.9"
-                            leftSection={<i className="fa-solid fa-exclamation-circle" />}
-                          >
-                            חסרות דרישות קדם
-                          </Badge>
-                        </Tooltip>
-                      )}
-
-                      {!sorted &&
-                        !included &&
-                        courseInfo[courseId] === undefined && (
-                          <Badge
-                            mr={5}
-                            variant="filled"
-                            color="gray.7"
-                            leftSection={<i className="fa-solid fa-xmark" />}
-                          >
-                            לא עובר בסמסטר הנבחר
-                          </Badge>
-                        )}
-
-                      {courseInfo[courseId] !== undefined &&
-                        courseExamSources({ id: courseId }, courseInfo[courseId], "catalog").every(source => source.status === "ready") &&
-                        exams?.sittings === 0 && (!candidate.annual.length || otherPlan) && (
-                          <Badge
-                            mr={5}
-                            variant="default"
-                            leftSection={<i className="fa-solid fa-check" />}
-                          >
-                            אין מועדי בחינות שפורסמו
-                          </Badge>
-                        )}
-
-                      <PlanCourseInsights
-                        semester={semester}
-                        info={courseInfo[courseId]}
-                        weight={categoryCourses.courses[courseId]?.weight}
-                        annualGroups={candidate.annual}
-                        offeredSemesters={allTimeCourseInfo[courseId]?.semesters}
-                        included={included}
-                        hasGroups={candidate.selected.length > 0}
-                        hasSchedule={current.slots.length > 0 || (candidate.annual.length > 0 && !!otherPlan?.slots.length)}
-                        courseName={courseName}
-                        fit={explained ? undefined : fit}
-                        exams={exams}
-                      />
-                    </div>
+                      id={courseId}
+                      name={(info ?? allTimeCourseInfo[courseId])?.name}
+                      semester={semester}
+                      info={info}
+                      status={courseStatus(courseId)}
+                      included={included}
+                      hasSchedule={current.scheduled.length > 0 || (candidate.annual.length > 0 && !!otherPlan?.scheduled.length)}
+                      annualGroups={candidate.annual}
+                      courseName={courseName}
+                      fit={fit}
+                      exams={exams}
+                      noExams={info !== undefined && exams?.sittings === 0 && (!candidate.annual.length || (!!otherPlan
+                        && candidate.annual.every(group => otherPlan.catalog[courseId]?.groups.has(group))
+                        && courseExamSources({ id: courseId, groups: candidate.annual }, otherPlan.catalog[courseId])
+                          .every(source => source.status === "ready")))
+                        && courseExamSources({ id: courseId }, info, "catalog").every(source => source.status === "ready")}
+                      missingPrerequisites={checkPrerequisites(info?.prerequisites, pastCourses, pastAndPresentCourses,
+                        id => `${allTimeCourseInfo[id]?.name} (${id})`)}
+                      onAdd={() => setDibIt(current => {
+                        const courses = current.courses?.[semester] ?? []
+                        return courses.some(course => course.id === courseId) ? current : {
+                          ...current, courses: { ...current.courses, [semester]: [...courses, { id: courseId }] },
+                        }
+                      })}
+                    />
                   )
-                })}</Fragment>
-              </div>
+                })}</ul>
+              </section>
             )
           }
         )}
